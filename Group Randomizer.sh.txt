@@ -1,63 +1,83 @@
 #!/bin/bash
 
-# Check arguments
-if [ "$#" -ne 2 ]; then
-    echo "Usage: $0 <d2l_file.csv> <group_size>"
+# --- 1. Initial Setup ---
+echo "--- Class List Randomizer: Bash Edition ---"
+
+# Drag and Drop / Manual Path
+read -p "Drag and drop your D2L CSV file here, then press Enter: " RAW_PATH
+# Clean up potential quotes from drag-and-drop
+CSV_PATH=$(echo "$RAW_PATH" | tr -d "'\"" | xargs)
+
+if [[ ! -f "$CSV_PATH" ]]; then
+    echo "Error: File not found at $CSV_PATH"
     exit 1
 fi
 
-CSV_FILE=$1
-TARGET_SIZE=$2
+read -p "Enter desired group size: " TARGET_SIZE
 
-# 1. Extract names (Assuming Col 1 & 2 are IDs, Col 3 is Last, Col 4 is First)
-# Adjust the {print $4 " " $3} if your D2L layout differs.
-CLEAN_NAMES=$(tail -n +2 "$CSV_FILE" | awk -F',' '{print $4 " " $3}' | tr -d '"' | sed 's/^ //g')
+# --- 2. Data Extraction ---
+# Assuming Col 3: Last Name, Col 4: First Name (D2L Standard)
+# We strip quotes and the header
+STUDENT_LIST=$(tail -n +2 "$CSV_PATH" | awk -F',' '{print $4 " " $3}' | tr -d '"' | sed 's/^ //g' | grep -v '^$')
+TOTAL_STUDENTS=$(echo "$STUDENT_LIST" | wc -l)
 
-# 2. Shuffle into an array
-mapfile -t STUDENTS < <(echo "$CLEAN_NAMES" | shuf)
-
-TOTAL=${#STUDENTS[@]}
-if [ "$TOTAL" -eq 0 ]; then
-    echo "Error: No students found."
+if [ "$TOTAL_STUDENTS" -eq 0 ]; then
+    echo "Error: No students found. Check your CSV columns."
     exit 1
 fi
 
-# 3. Calculate grouping math
-NUM_GROUPS=$(( TOTAL / TARGET_SIZE ))
-REMAINDER=$(( TOTAL % TARGET_SIZE ))
-
-# Handle edge case where class size < target size
-if [ "$NUM_GROUPS" -eq 0 ]; then
-    NUM_GROUPS=1
-    REMAINDER=0
-fi
-
-echo "--- D2L Equitable Randomizer ---"
-echo "Total Students: $TOTAL | Target Size: $TARGET_SIZE"
-echo "Total Groups: $NUM_GROUPS ($REMAINDER groups will have one extra student)"
-echo "--------------------------------"
-
-# 4. Distribute students into groups (stored in associative array-like strings)
-idx=0
-for (( g=1; g<=NUM_GROUPS; g++ )); do
-    echo ""
-    echo "Group $g:"
+# --- 3. Randomization Loop ---
+while true; do
+    clear
+    echo "--- PREVIEW: Randomized Groups ---"
     
-    # Fill the base group size
-    for (( i=0; i<TARGET_SIZE; i++ )); do
-        if [ $idx -lt $TOTAL ]; then
-            echo "  - ${STUDENTS[$idx]}"
-            ((idx++))
+    # Shuffle the list and store in an array
+    mapfile -t SHUFFLED < <(echo "$STUDENT_LIST" | shuf)
+    
+    NUM_GROUPS=$(( TOTAL_STUDENTS / TARGET_SIZE ))
+    REMAINDER=$(( TOTAL_STUDENTS % TARGET_SIZE ))
+    [[ $NUM_GROUPS -eq 0 ]] && NUM_GROUPS=1
+
+    CURRENT_IDX=0
+    TEMP_REMAINDER=$REMAINDER
+    OUTPUT_CONTENT=""
+
+    for (( g=1; g<=NUM_GROUPS; g++ )); do
+        GROUP_HEADER="Group $g"
+        echo -e "\033[1;33m$GROUP_HEADER\033[0m"
+        OUTPUT_CONTENT+="$GROUP_HEADER<br><ul>"
+
+        # Determine size for this specific group
+        CURRENT_GROUP_SIZE=$TARGET_SIZE
+        if [ $TEMP_REMAINDER -gt 0 ]; then
+            ((CURRENT_GROUP_SIZE++))
+            ((TEMP_REMAINDER--))
         fi
+
+        for (( i=0; i<CURRENT_GROUP_SIZE; i++ )); do
+            if [ $CURRENT_IDX -lt $TOTAL_STUDENTS ]; then
+                NAME="${SHUFFLED[$CURRENT_IDX]}"
+                echo "  - $NAME"
+                OUTPUT_CONTENT+="<li>$NAME</li>"
+                ((CURRENT_IDX++))
+            fi
+        done
+        echo ""
+        OUTPUT_CONTENT+="</ul><br>"
     done
 
-    # If we have remainders left, add one extra student to this group
-    if [ $REMAINDER -gt 0 ]; then
-        echo "  - ${STUDENTS[$idx]} (Extra)"
-        ((idx++))
-        ((REMAINDER--))
+    echo "------------------------------------------"
+    read -p "Satisfied? [y] Export to Writer | [r] Re-randomize | [q] Quit: " CHOICE
+
+    if [[ "$CHOICE" == "y" ]]; then
+        # Create a temp HTML file for LibreOffice
+        TEMP_FILE="/tmp/class_groups_$(date +%s).html"
+        echo "<html><body><h1>Class Groups - $(date +'%Y-%m-%d')</h1>$OUTPUT_CONTENT</body></html>" > "$TEMP_FILE"
+        
+        echo "Opening LibreOffice Writer..."
+        libreoffice --writer "$TEMP_FILE" &
+        break
+    elif [[ "$CHOICE" == "q" ]]; then
+        exit 0
     fi
 done
-
-echo ""
-echo "--------------------------------"
