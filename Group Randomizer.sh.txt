@@ -1,0 +1,63 @@
+#!/bin/bash
+
+# Check arguments
+if [ "$#" -ne 2 ]; then
+    echo "Usage: $0 <d2l_file.csv> <group_size>"
+    exit 1
+fi
+
+CSV_FILE=$1
+TARGET_SIZE=$2
+
+# 1. Extract names (Assuming Col 1 & 2 are IDs, Col 3 is Last, Col 4 is First)
+# Adjust the {print $4 " " $3} if your D2L layout differs.
+CLEAN_NAMES=$(tail -n +2 "$CSV_FILE" | awk -F',' '{print $4 " " $3}' | tr -d '"' | sed 's/^ //g')
+
+# 2. Shuffle into an array
+mapfile -t STUDENTS < <(echo "$CLEAN_NAMES" | shuf)
+
+TOTAL=${#STUDENTS[@]}
+if [ "$TOTAL" -eq 0 ]; then
+    echo "Error: No students found."
+    exit 1
+fi
+
+# 3. Calculate grouping math
+NUM_GROUPS=$(( TOTAL / TARGET_SIZE ))
+REMAINDER=$(( TOTAL % TARGET_SIZE ))
+
+# Handle edge case where class size < target size
+if [ "$NUM_GROUPS" -eq 0 ]; then
+    NUM_GROUPS=1
+    REMAINDER=0
+fi
+
+echo "--- D2L Equitable Randomizer ---"
+echo "Total Students: $TOTAL | Target Size: $TARGET_SIZE"
+echo "Total Groups: $NUM_GROUPS ($REMAINDER groups will have one extra student)"
+echo "--------------------------------"
+
+# 4. Distribute students into groups (stored in associative array-like strings)
+idx=0
+for (( g=1; g<=NUM_GROUPS; g++ )); do
+    echo ""
+    echo "Group $g:"
+    
+    # Fill the base group size
+    for (( i=0; i<TARGET_SIZE; i++ )); do
+        if [ $idx -lt $TOTAL ]; then
+            echo "  - ${STUDENTS[$idx]}"
+            ((idx++))
+        fi
+    done
+
+    # If we have remainders left, add one extra student to this group
+    if [ $REMAINDER -gt 0 ]; then
+        echo "  - ${STUDENTS[$idx]} (Extra)"
+        ((idx++))
+        ((REMAINDER--))
+    fi
+done
+
+echo ""
+echo "--------------------------------"
